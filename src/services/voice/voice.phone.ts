@@ -10,7 +10,7 @@ import { loadPrivateUserConfig } from "../llm/llm.user.provider";
 import { getTtsVoicePreset, TTS_VOICE_PRESET_IDS } from "../tts/tts.voice-presets";
 import { replyLanguageRule } from "../chat/chat.helper";
 import { agentSharedSecret, encryptAgentMetadata } from "./voice.crypto";
-import { greetingFor, resolveAgentLlm, VOICE_LANGUAGE_CODES } from "./voice.helper";
+import { DEFAULT_GREETING, greetingFor, resolveAgentLlm, VOICE_LANGUAGE_CODES } from "./voice.helper";
 
 /** agent_id the LiveKit agent reports for phone calls (billing in handleAgentEvent). */
 export const PHONE_AGENT_ID = "talkify-phone-bot";
@@ -27,7 +27,7 @@ export const phoneBotValidator = z
   .object({
     name: z.string().trim().min(1).max(120),
     systemPrompt: z.string().max(12000).default(""),
-    greeting: z.string().trim().max(300).default(""),
+    greeting: z.string().trim().max(300).default(DEFAULT_GREETING.en!),
     language: languageValidator.default("auto"),
     sttMode: z.enum(["native", "mixed", "romanized"]).default("native"),
     endSilenceMs: z.number().int().min(300).max(2000).default(300),

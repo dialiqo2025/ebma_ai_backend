@@ -196,7 +196,8 @@ export const handleAgentEvent = async (rawBody: Buffer, timestamp?: string, sign
   } catch {
     return GenResObj(Code.BAD_REQUEST, false, "Invalid JSON");
   }
-  if (event?.event !== "session.ended" || event?.agent_id !== "portal-voice-assistant") {
+  const phone = event?.agent_id === "talkify-phone-bot";
+  if (event?.event !== "session.ended" || (event?.agent_id !== "portal-voice-assistant" && !phone)) {
     return GenResObj(Code.OK, true, "Event ignored");
   }
   const userUuid = String(event.user_id || "");
@@ -205,7 +206,13 @@ export const handleAgentEvent = async (rawBody: Buffer, timestamp?: string, sign
     return GenResObj(Code.BAD_REQUEST, false, "Invalid session identifiers");
   }
   const data = event.data ?? {};
-  const metadata = { source: "voice_assistant", sessionId, durationS: data.duration_s, endReason: data.end_reason };
+  const metadata = {
+    source: phone ? "phone_bot" : "voice_assistant",
+    sessionId,
+    durationS: data.duration_s,
+    endReason: data.end_reason,
+    ...(phone ? { callUuid: event.call_uuid, talkifyBotUuid: event.talkify_bot_uuid } : {}),
+  };
   const usage: Array<{ type: "stt_seconds" | "tts_characters" | "llm_tokens"; quantity: number }> = [
     { type: "stt_seconds", quantity: Math.ceil(Number(data.stt_audio_s) || 0) },
     { type: "tts_characters", quantity: Math.floor(Number(data.tts_characters) || 0) },

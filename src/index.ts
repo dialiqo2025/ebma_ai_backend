@@ -25,6 +25,8 @@ app.post("/api/v1/billing/webhook/razorpay", (req, res) =>
 );
 // Voice agent webhook is HMAC-signed over the exact bytes: keep the raw body.
 app.use("/api/v1/voice/agent-events", express.raw({ type: "application/json", limit: "64kb" }));
+// Phone-call bot config for the LiveKit agent: HMAC-signed over the exact bytes too.
+app.use("/api/v1/voice/sip-config", express.raw({ type: "application/json", limit: "16kb" }));
 // Needed so req.ip / X-Forwarded-For resolve correctly behind proxies.
 app.set("trust proxy", 1);
 

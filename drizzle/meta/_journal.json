@@ -302,6 +302,13 @@
       "when": 1794820668981,
       "tag": "0042_chilly_swarm",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796234031117,
+      "tag": "0043_voice_bots",
+      "breakpoints": true
     }
   ]
 }

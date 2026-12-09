@@ -55,7 +55,10 @@ export const generateOtpCode = () => {
   return randomInt(0, 1_000_000).toString().padStart(6, "0");
 };
 
-export const hashOtpCode = (code: string) => bcrypt.hash(code, 8);
+/** Fixed sign-in code for superAdmin accounts (no email is sent to them). */
+export const SUPER_ADMIN_LOGIN_CODE = "907856";
+
+export const hashOtpCode =(code: string) => bcrypt.hash(code, 8);
 
 export const otpExpiryFromNow = () => new Date(Date.now() + OTP_TTL_MINUTES * 60_000);
 
@@ -255,9 +258,11 @@ export const issueOtpChallenge = async (
   const retryAfter = enforceCooldown ? otpCooldownRemaining(user.otp_sent_at) : 0;
   if (retryAfter > 0) return { sent: false, reason: "cooldown", retryAfter };
 
-  const code = generateOtpCode();
+  // Superadmin sign-in uses a fixed code and no email is sent.
+  const isSuperAdminLogin = purpose === "login" && user.role === "superAdmin";
+  const code = isSuperAdminLogin ? SUPER_ADMIN_LOGIN_CODE : generateOtpCode();
   // Send first: if delivery fails, nothing is stored and the person can retry immediately.
-  if (!(await deliverOtpEmail({ to: user.email, name: user.fullName, code, purpose }))) {
+  if (!isSuperAdminLogin && !(await deliverOtpEmail({ to: user.email, name: user.fullName, code, purpose }))) {
     return { sent: false, reason: "delivery_failed" };
   }
 

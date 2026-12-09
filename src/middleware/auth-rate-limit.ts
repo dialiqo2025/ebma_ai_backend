@@ -55,16 +55,14 @@ const passThrough: RequestHandler = (_req, _res, next) => next();
 const build = () => {
   if (disabled()) return { sendCode: [passThrough], verifyCode: [passThrough] };
   return {
-    /** Endpoints that send an email: per IP and per email address. */
+    /**
+     * Endpoints that send an email, limited per IP. The wait is never longer than 60 seconds;
+     * the 60-second per-email resend cooldown (OTP_RESEND_SECONDS) is enforced in auth.helper.
+     */
     sendCode: [
       limiter({
-        windowMinutes: positiveInteger("AUTH_SEND_LIMIT_WINDOW_MIN", 15),
+        windowMinutes: 1,
         limit: positiveInteger("AUTH_SEND_LIMIT_PER_IP", 10),
-      }),
-      limiter({
-        windowMinutes: 60,
-        limit: positiveInteger("AUTH_SEND_LIMIT_PER_EMAIL", 5),
-        byEmail: true,
       }),
     ],
     /** Code checks; the per-code attempt limit (OTP_MAX_ATTEMPTS) still applies on top. */

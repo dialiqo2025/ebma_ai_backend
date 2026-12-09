@@ -1,0 +1,29 @@
+================ STT MULTI-FILE LOAD TEST SUMMARY ================
+target        https://api.ebma.ai/api/v1/stt/transcriptions
+started       2026-12-01 17:09:40
+wall time     82s
+concurrency   6   total=24 duration=0s ramp=0s
+diarize       false   wait_for_result=1   pick=roundrobin
+stopped early no
+
+>>> QUEUING: jobs waited 7.9s on average in queue (p95 12.1s) = ~4.9s more than the 3s baseline; max 5 processing at once with 6 sent
+
+---- Overall (last report) ----
+done=24 ok=24 fail=0 success=100.0% throughput=17.56/min
+upload p50/p95=0.186s/0.700s   e2e p50/p95=18.842s/20.024s
+
+---- Per file ----
+file       requests  ok  fail  success_pct  up_avg  up_p50  up_p95  up_p99  up_max  e2e_avg  e2e_p50  e2e_p95  e2e_p99  e2e_max  queued_avg  queued_p50  queued_p95  queued_p99  queued_max  asr_avg  asr_p50  asr_p95  asr_p99  asr_max
+demo1.wav  12        12  0     100.0        0.302   0.186   0.672   0.672   0.700   18.800   18.867   20.024   20.024   24.504   5.817       6.000       8.500       8.500       10.800      12.475   12.300   13.600   13.600   14.500
+demo2.wav  12        12  0     100.0        0.346   0.183   0.870   0.870   0.879   17.319   18.433   19.777   19.777   23.491   10.058      10.800      12.300      12.300      14.600      6.700    7.200    7.800    7.800    8.600
+
+---- Intervals ----
+label  elapsed_s  done  ok  fail  success_pct  in_flight  per_min  up_avg  up_p50  up_p95  up_p99  up_max  e2e_avg  e2e_p50  e2e_p95  e2e_p99  e2e_max
+t=30s  31         7     7   0     100.0        6          13.55    0.640   0.672   0.870   0.870   0.879   16.886   19.299   19.777   19.777   23.491
+t=60s  60         18    18  0     100.0        5          18.00    0.372   0.197   0.870   0.870   0.879   17.662   18.842   20.024   20.024   23.491
+FINAL  82         24    24  0     100.0        0          17.56    0.324   0.186   0.700   0.870   0.879   18.059   18.842   20.024   23.491   24.504
+
+Legend: 202=accepted  429=rate limit/too_many_jobs  503=ASR down  601=bad/expired token  000=network/timeout
+        queued = time in 'queued' before ASR starts; asr = time in 'processing' (resolution = POLL_INTERVAL_SEC)
+Files: results.tsv  per_file.tsv  intervals.tsv  events.log  run.log  logs/worker-*.log
+==================================================================

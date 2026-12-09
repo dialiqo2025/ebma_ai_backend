@@ -1,0 +1,6 @@
+concurrency	done	ok	queued_avg	queued_p50	queued_p95	queued_max	asr_avg	asr_p95	e2e_avg	e2e_p95	max_processing	max_queued	extra_wait_vs_first
+1	4	4	1.2	1.2	1.2	1.2	5.5	7.3	7.0	8.9	1	1	+0.0s
+2	8	8	1.2	1.2	1.2	1.2	6.2	8.5	7.9	10.4	2	2	+0.0s
+4	16	16	2.4	1.2	4.8	7.2	8.2	12.3	11.4	15.2	4	4	+1.2s
+6	24	24	7.9	7.3	12.1	14.6	9.6	13.4	18.1	20.0	5	6	+6.7s
+8	32	32	13.0	14.7	17.3	18.4	9.5	12.9	23.0	28.0	5	8	+11.8s

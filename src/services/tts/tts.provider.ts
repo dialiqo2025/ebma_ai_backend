@@ -49,6 +49,7 @@ import {
   DEFAULT_TTS_VOICE_PRESET,
   getTtsVoicePreset,
   publicTtsVoicePresets,
+  readTtsPresetReference,
   ttsVoicePresetPreviewText,
   type TtsVoicePresetId,
 } from "./tts.voice-presets";
@@ -118,32 +119,29 @@ const resolveCloneReferenceForModel = async (generation: {
   }
 };
 
-/**
- * Settings shared by every part of a text whose delivery changes midway. All parts must sound
- * like one speaker, so they all get the same voice sample: the clone sample for cloned voices,
- * or the preset's preview clip (the voice the user picked) for default voices. If the preview
- * cannot be made, parts fall back to the preset seed alone.
- */
-const multiPartBase = async (
+const generationModelBase = async (
   generation: typeof TtsGenerations.$inferSelect,
-  cloneReference: { referenceAudioBase64?: string; referenceText?: string },
+  multipart: boolean,
 ): Promise<TtsPartsBase> => {
+  const isDefault = generation.voice_mode === "default";
+  const preset = getTtsVoicePreset(generation.voice_preset);
+  const reference = isDefault
+    ? await readTtsPresetReference(preset.id)
+    : await resolveCloneReferenceForModel(generation);
   const base: TtsPartsBase = {
     language: generation.language,
     voiceMode: generation.voice_mode,
     ...(generation.voice_id ? { voiceId: generation.voice_id } : {}),
-    ...(generation.voice_mode === "default"
-      ? { seed: getTtsVoicePreset(generation.voice_preset).seed }
-      : {}),
-    ...cloneReference,
+    ...(isDefault ? { seed: preset.seed } : {}),
+    ...reference,
     speed: generation.speed,
     pitch: generation.pitch,
     outputFormat: generation.audio_format,
   };
-  if (generation.voice_mode !== "default" || base.referenceAudioBase64) return base;
+  if (!multipart || !isDefault || reference) return base;
 
+  // Retain the legacy multipart behavior when preset references are disabled.
   try {
-    const preset = getTtsVoicePreset(generation.voice_preset);
     const preview = await getTtsVoicePresetPreview(preset.id, generation.language);
     return {
       ...base,
@@ -533,16 +531,13 @@ export const generateTtsAudio = async (generationUuid: string, userUuid: string)
 
   try {
     const parts = splitIntoDeliveryParts(claimed.input_text, claimed.emotion);
-    const cloneReference = await resolveCloneReferenceForModel(claimed);
+    const base = await generationModelBase(claimed, parts.length > 1);
     let output: TtsModelOutput;
 
     if (parts.length > 1) {
       // Delivery changes midway: one request per part, joined. The LLM rewrite is skipped here
       // because it breaks the inline tags (and drops written laughs) the parts depend on.
-      output = await synthesizeParts(
-        await multiPartBase(claimed, cloneReference),
-        parts,
-      );
+      output = await synthesizeParts(base, parts);
     } else {
       const llmText =
         process.env.LLM_MODEL_ENDPOINT && process.env.LLM_API_KEY
@@ -555,17 +550,8 @@ export const generateTtsAudio = async (generationUuid: string, userUuid: string)
 
       output = await synthesizeWithTtsModel({
         text: typeof llmText === "string" ? llmText : claimed.input_text,
-        language: claimed.language,
-        voiceMode: claimed.voice_mode,
-        ...(claimed.voice_id ? { voiceId: claimed.voice_id } : {}),
-        ...(claimed.voice_mode === "default"
-          ? { seed: getTtsVoicePreset(claimed.voice_preset).seed }
-          : {}),
+        ...base,
         emotion: claimed.emotion,
-        ...cloneReference,
-        speed: claimed.speed,
-        pitch: claimed.pitch,
-        outputFormat: claimed.audio_format,
       });
     }
 
@@ -804,25 +790,16 @@ export const prepareTtsStream = async (
 
   try {
     // Skip LLM polish on the stream path so first audio byte arrives ASAP.
-    const cloneReference = await resolveCloneReferenceForModel(claimed);
     const parts = splitIntoDeliveryParts(claimed.input_text, claimed.emotion);
+    const base = await generationModelBase(claimed, parts.length > 1);
 
     const stream =
       parts.length > 1
-        ? await openTtsPartsStream(await multiPartBase(claimed, cloneReference), parts)
+        ? await openTtsPartsStream(base, parts)
         : await openTtsModelStream({
             text: claimed.input_text,
-            language: claimed.language,
-            voiceMode: claimed.voice_mode,
-            ...(claimed.voice_id ? { voiceId: claimed.voice_id } : {}),
-            ...(claimed.voice_mode === "default"
-              ? { seed: getTtsVoicePreset(claimed.voice_preset).seed }
-              : {}),
+            ...base,
             emotion: claimed.emotion,
-            ...cloneReference,
-            speed: claimed.speed,
-            pitch: claimed.pitch,
-            outputFormat: claimed.audio_format,
           });
 
     return {
@@ -931,7 +908,8 @@ export const getTtsOptions = () =>
 export const getTtsVoicePresetPreview = async (presetId: TtsVoicePresetId, requestedLanguage: string) => {
   const preset = getTtsVoicePreset(presetId);
   const preview = ttsVoicePresetPreviewText(requestedLanguage);
-  const cacheKey = `${preset.id}:${preview.language}`;
+  const reference = await readTtsPresetReference(preset.id);
+  const cacheKey = JSON.stringify([preset.id, preview.language, reference?.version]);
   let pending = voicePresetPreviewCache.get(cacheKey);
   if (!pending) {
     pending = synthesizeWithTtsModel({
@@ -939,6 +917,7 @@ export const getTtsVoicePresetPreview = async (presetId: TtsVoicePresetId, reque
       language: preview.language,
       voiceMode: "default",
       seed: preset.seed,
+      ...reference,
       speed: 1,
       pitch: 1,
       outputFormat: "wav",

@@ -1,3 +1,9 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { z } from "zod";
+import { readWavPcm } from "./tts.helper";
+import { ttsCloneSampleMaxBytes } from "./tts.upload";
+
 export const TTS_VOICE_PRESET_IDS = ["violet", "indigo", "aurora", "ember"] as const;
 export type TtsVoicePresetId = (typeof TTS_VOICE_PRESET_IDS)[number];
 
@@ -41,3 +47,50 @@ export const ttsVoicePresetPreviewText = (language: string) => ({
   text: previewText[language] ?? previewText.en!,
 });
 
+
+const presetReferenceManifest = z.object({
+  version: z.string().trim().min(1),
+  presets: z.record(z.enum(TTS_VOICE_PRESET_IDS), z.object({
+    audioFile: z.string().trim().min(1),
+    transcript: z.string().refine((text) => text.trim().length > 0),
+  })),
+});
+
+type PresetReference = {
+  version: string;
+  referenceAudioBase64: string;
+  referenceText: string;
+};
+
+const loadPresetReferences = async (manifestPath: string) => {
+  const manifest = presetReferenceManifest.parse(JSON.parse(await readFile(manifestPath, "utf8")));
+  const entries = await Promise.all(TTS_VOICE_PRESET_IDS.map(async (id) => {
+    const { audioFile, transcript } = manifest.presets[id];
+    const audio = await readFile(path.resolve(path.dirname(manifestPath), audioFile));
+    if (audio.length > ttsCloneSampleMaxBytes() || !readWavPcm(audio).pcm.length) {
+      throw new Error(`TTS preset reference for ${id} exceeds the sample limit or contains no audio`);
+    }
+    return [id, {
+      version: manifest.version,
+      referenceAudioBase64: audio.toString("base64"),
+      referenceText: transcript,
+    }] as const;
+  }));
+  return new Map<TtsVoicePresetId, PresetReference>(entries);
+};
+
+let presetReferences: ReturnType<typeof loadPresetReferences> | undefined;
+
+export const readTtsPresetReference = async (id: TtsVoicePresetId) => {
+  const manifestPath = process.env.TTS_PRESET_REFERENCE_MANIFEST?.trim();
+  if (!manifestPath) return undefined;
+
+  // The manifest and its WAV files are immutable for the life of the process.
+  if (!presetReferences) {
+    presetReferences = loadPresetReferences(manifestPath);
+    presetReferences.catch(() => { presetReferences = undefined; });
+  }
+  const reference = (await presetReferences).get(id);
+  if (!reference) throw new Error(`TTS preset reference missing for ${id}`);
+  return reference;
+};

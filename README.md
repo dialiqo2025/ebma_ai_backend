@@ -133,6 +133,35 @@ Content-Type: application/json
 
 Set `TTS_MODEL_ENDPOINT` to that full URL (not `/tts` or `/tts/?key=`).
 
+To use fixed speaker references for the four system presets, set
+`TTS_PRESET_REFERENCE_MANIFEST` to the absolute path of a JSON manifest:
+
+```json
+{
+  "version": "v1",
+  "presets": {
+    "violet": { "audioFile": "violet.wav", "transcript": "<exact spoken words>" },
+    "indigo": { "audioFile": "indigo.wav", "transcript": "<exact spoken words>" },
+    "aurora": { "audioFile": "aurora.wav", "transcript": "<exact spoken words>" },
+    "ember": { "audioFile": "ember.wav", "transcript": "<exact spoken words>" }
+  }
+}
+```
+
+Use approved, nonempty 16-bit PCM WAV recordings. Relative audio paths are
+resolved from the manifest directory. Each recording must fit within
+`TTS_CLONE_SAMPLE_MAX_BYTES` (10 MiB by default). The same preset recording
+guides its preview and single-part, streaming, and multipart synthesis in every
+language. When the setting is empty, preset requests use the legacy behavior.
+With the setting enabled, invalid or missing references fail the preset request.
+
+Release the manifest and all four files together. Use a new version and restart
+the backend workers when changing recordings. Test the previews and generated
+audio in staging for each target language before deploying. Browsers may retain
+a preview fetched before the rollout for up to 24 hours. Use a fresh browser
+session for rollout verification. Restore the previous manifest and restart the
+workers to roll back.
+
 The adapter in `src/services/tts/tts.model.ts` sends:
 
 ```json

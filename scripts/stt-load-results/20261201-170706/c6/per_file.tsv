@@ -1,3 +1,0 @@
-file	requests	ok	fail	success_pct	up_avg	up_p50	up_p95	up_p99	up_max	e2e_avg	e2e_p50	e2e_p95	e2e_p99	e2e_max	queued_avg	queued_p50	queued_p95	queued_p99	queued_max	asr_avg	asr_p50	asr_p95	asr_p99	asr_max
-demo1.wav	12	12	0	100.0	0.302	0.186	0.672	0.672	0.700	18.800	18.867	20.024	20.024	24.504	5.817	6.000	8.500	8.500	10.800	12.475	12.300	13.600	13.600	14.500
-demo2.wav	12	12	0	100.0	0.346	0.183	0.870	0.870	0.879	17.319	18.433	19.777	19.777	23.491	10.058	10.800	12.300	12.300	14.600	6.700	7.200	7.800	7.800	8.600

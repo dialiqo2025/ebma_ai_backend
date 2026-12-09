@@ -15,7 +15,7 @@ type OtpCompletionUpdates = {
 };
 
 export type OtpIssueResult =
-  | { sent: true; expiresIn: number }
+  | { sent: true; expiresIn: number; resendIn: number }
   | { sent: false; reason: "cooldown"; retryAfter: number }
   | { sent: false; reason: "delivery_failed" };
 
@@ -42,7 +42,7 @@ const readIntegerEnv = (name: string, fallback: number, minimum: number) => {
 };
 
 export const OTP_TTL_MINUTES = readIntegerEnv("OTP_TTL_MINUTES", 10, 1);
-const OTP_RESEND_SECONDS = readIntegerEnv("OTP_RESEND_SECONDS", 60, 0);
+export const OTP_RESEND_SECONDS = readIntegerEnv("OTP_RESEND_SECONDS", 60, 0);
 const OTP_MAX_ATTEMPTS = readIntegerEnv("OTP_MAX_ATTEMPTS", 5, 1);
 
 /**
@@ -278,7 +278,7 @@ export const issueOtpChallenge = async (
     })
     .where(eq(Users.user_uuid, user.user_uuid));
 
-  return { sent: true, expiresIn: OTP_TTL_MINUTES * 60 };
+  return { sent: true, expiresIn: OTP_TTL_MINUTES * 60, resendIn: OTP_RESEND_SECONDS };
 };
 
 export const verifyOtpChallenge = async (

@@ -80,6 +80,7 @@ export const signUp = async (payload: signUpType, meta: { ip?: string | null } =
       email: existingUser.email,
       verificationRequired: true,
       expiresIn: otp.expiresIn,
+      resendIn: otp.resendIn,
     });
   }
 
@@ -111,6 +112,7 @@ export const signUp = async (payload: signUpType, meta: { ip?: string | null } =
     email,
     verificationRequired: true,
     expiresIn: otp.expiresIn,
+    resendIn: otp.resendIn,
   });
 };
 
@@ -178,6 +180,7 @@ export const resendSignUpOtp = async (payload: otpEmailType) => {
     return GenResObj(Code.OK, true, "A new verification code was sent", {
       email,
       expiresIn: otp.expiresIn,
+      resendIn: otp.resendIn,
     });
   }
 
@@ -191,6 +194,7 @@ export const resendSignUpOtp = async (payload: otpEmailType) => {
   return GenResObj(Code.OK, true, "A new verification code was sent", {
     email: user.email,
     expiresIn: otp.expiresIn,
+    resendIn: otp.resendIn,
   });
 };
 
@@ -213,6 +217,7 @@ export const signIn = async (payload: signInType) => {
         verificationRequired: true,
         email,
         expiresIn: otp.expiresIn,
+        resendIn: otp.resendIn,
       });
     }
     return GenResObj(Code.NOT_FOUND, false, "No account found for this email. Create an account first.");
@@ -232,6 +237,7 @@ export const signIn = async (payload: signInType) => {
       verificationRequired: true,
       email: user.email,
       expiresIn: otp.expiresIn,
+      resendIn: otp.resendIn,
     });
   }
 
@@ -242,6 +248,7 @@ export const signIn = async (payload: signInType) => {
     otpRequired: true,
     email: user.email,
     expiresIn: otp.expiresIn,
+    resendIn: otp.resendIn,
   });
 };
 
@@ -308,6 +315,7 @@ export const requestPasswordResetOtp = async (payload: otpEmailType) => {
 
   return GenResObj(Code.OK, true, "If that account exists, a reset code has been sent", {
     expiresIn: otp.expiresIn,
+    resendIn: otp.resendIn,
   });
 };
 

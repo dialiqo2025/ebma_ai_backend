@@ -2,6 +2,7 @@ import { eq, lt } from "drizzle-orm";
 import { db } from "../../config/database/connection.database";
 import { SignupRequests } from "../../schema";
 import {
+  OTP_RESEND_SECONDS,
   OTP_TTL_MINUTES,
   type OtpIssueResult,
   type OtpVerificationResult,
@@ -82,7 +83,7 @@ export const issueSignupRequestOtp = async (
     })
     .where(eq(SignupRequests.request_uuid, request.request_uuid));
 
-  return { sent: true, expiresIn: OTP_TTL_MINUTES * 60 };
+  return { sent: true, expiresIn: OTP_TTL_MINUTES * 60, resendIn: OTP_RESEND_SECONDS };
 };
 
 export const verifySignupRequestOtp = async (

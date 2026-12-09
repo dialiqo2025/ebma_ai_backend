@@ -35,7 +35,7 @@ export const TtsController = {
       const preview = await TtsProvider.getTtsVoicePresetPreview(presetId, language);
       res.setHeader("Content-Type", preview.mimeType || "audio/wav");
       res.setHeader("Content-Length", String(preview.audio.length));
-      res.setHeader("Cache-Control", "private, max-age=86400");
+      res.setHeader("Cache-Control", "private, no-cache");
       res.status(200).send(preview.audio);
     } catch (error) {
       next(error);

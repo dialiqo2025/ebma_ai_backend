@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authCheck } from "../../middleware/jwt.middleware";
+import { requireCredits } from "../billing/billing.guard";
 import { processTranscriptWithLlm } from "./llm.provider";
 import * as AdminLlm from "./llm.admin.provider";
 import * as UserLlm from "./llm.user.provider";
@@ -7,7 +8,7 @@ import * as UserLlm from "./llm.user.provider";
 const router = Router();
 const authenticated = authCheck(["user", "admin", "superAdmin", "tenant"]);
 
-router.post("/process", authenticated, async (req, res, next) => {
+router.post("/process", authenticated, requireCredits, async (req, res, next) => {
   try {
     const { text, language = "hi", style = "natural", systemPrompt } = req.body ?? {};
 

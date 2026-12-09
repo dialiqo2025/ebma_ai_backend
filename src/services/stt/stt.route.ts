@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { NextFunction, Request, Response } from "express";
 import { authCheck } from "../../middleware/jwt.middleware";
+import { requireCredits } from "../billing/billing.guard";
 import { SttController } from "./stt.controller";
 import { sttTokenRateLimit } from "./stt.rate-limit";
 import { sttTranscriptionUpload } from "./stt.upload";
@@ -23,6 +24,7 @@ router.get("/health", authenticated, SttController.health);
 router.post(
   "/transcriptions",
   authenticated,
+  requireCredits,
   arabicStreamTokenRateLimit,
   sttTranscriptionUpload,
   SttController.createTranscription,
@@ -57,10 +59,11 @@ router.delete("/sessions/:session_uuid", authenticated, SttController.remove);
 router.post(
   "/sessions/:session_uuid/token",
   authenticated,
+  requireCredits,
   sttTokenRateLimit,
   SttController.token,
 );
-router.post("/sessions/:session_uuid/start", authenticated, SttController.start);
+router.post("/sessions/:session_uuid/start", authenticated, requireCredits, SttController.start);
 router.post("/sessions/:session_uuid/segments", authenticated, SttController.segment);
 router.post("/sessions/:session_uuid/finish", authenticated, SttController.finish);
 

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { authCheck } from "../../middleware/jwt.middleware";
+import { requireCredits } from "../billing/billing.guard";
 import { TtsController } from "./tts.controller";
 import { ttsVoiceSampleUpload } from "./tts.upload";
 import { TtsVoiceController } from "./tts.voice.controller";
@@ -36,6 +37,7 @@ router.get("/voice-presets/:preset_id/preview", authenticated, TtsController.voi
 router.post(
   "/generations",
   authenticated,
+  requireCredits,
   (req, res, next) => {
     ttsVoiceSampleUpload(req, res, (uploadError) => {
       if (uploadError) {
@@ -58,11 +60,13 @@ router.delete("/generations/:generation_uuid", authenticated, TtsController.remo
 router.post(
   "/generations/:generation_uuid/generate",
   authenticated,
+  requireCredits,
   TtsController.generate,
 );
 router.post(
   "/generations/:generation_uuid/stream",
   authenticated,
+  requireCredits,
   TtsController.stream,
 );
 router.get("/generations/:generation_uuid/audio", authenticated, TtsController.audio);

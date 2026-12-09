@@ -1,6 +1,7 @@
 import { Router } from "express";
 import multer from "multer";
 import { authCheck } from "../../middleware/jwt.middleware";
+import { requireCredits } from "../billing/billing.guard";
 import * as Translate from "./translate.provider";
 import { documentTranslationValidator, translateTextValidator } from "./translate.validate";
 
@@ -9,11 +10,11 @@ const authenticated = authCheck(["user", "admin", "superAdmin", "tenant"]);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } }).single("file");
 
 router.get("/options", authenticated, (_req, res) => { const result = Translate.getTranslateOptions(); res.status(result.code).json(result.data); });
-router.post("/text", authenticated, async (req, res, next) => {
+router.post("/text", authenticated, requireCredits, async (req, res, next) => {
   try { const result = await Translate.translateText(req.user?.userId as string, translateTextValidator.parse(req.body)); res.status(result.code).json(result.data); }
   catch (error) { next(error); }
 });
-router.post("/documents", authenticated, (req, res, next) => {
+router.post("/documents", authenticated, requireCredits, (req, res, next) => {
   upload(req, res, async (uploadError) => {
     if (uploadError) { res.status(413).json({ success: false, message: "Document exceeds the 100 MB upload limit", data: null }); return; }
     try {

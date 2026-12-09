@@ -6,6 +6,7 @@ import { HttpStatusCodes as Code } from "../../utils/httpType.util";
 import { GenResObj } from "../../utils/responseFormat.util";
 import { prepareTextForTts } from "../llm/llm.provider";
 import { recordUsage } from "../billing/billing.provider";
+import { hasAvailableCredits } from "../billing/billing.guard";
 import { recordSttResultObservation } from "../observability/observability.provider";
 import { currentRequestContext } from "../observability/observability.context";
 import {
@@ -526,6 +527,10 @@ export const addSttFinalSegment = async (
     });
   }
 
+  // The audio for this phrase was already transcribed, so it is saved and billed;
+  // the flag tells the client to stop streaming when the wallet has run dry.
+  const creditsExhausted = !(await hasAvailableCredits(userUuid));
+
   return GenResObj(
     result.duplicate ? Code.OK : Code.CREATED,
     true,
@@ -535,6 +540,7 @@ export const addSttFinalSegment = async (
     {
       segment: serializeSttSegment(result.segment),
       session: serializeSttSession(result.session),
+      credits_exhausted: creditsExhausted,
     },
   );
 };

@@ -11,6 +11,7 @@ import { observabilityRequestContext } from "./services/observability/observabil
 import { apiTransactionMonitor } from "./services/observability/observability.middleware";
 import { startObservabilityCleanup } from "./jobs/observability-cleanup";
 import { startGpuHealthMonitor } from "./jobs/gpu-health-monitor";
+import { startSignupRequestCleanup } from "./jobs/signup-request-cleanup";
 
 const app = express();
 const server = http.createServer(app);
@@ -127,6 +128,7 @@ server.listen(port, async () => {
   try {
     await connectDB();
     startObservabilityCleanup();
+    startSignupRequestCleanup();
     startGpuHealthMonitor();
     console.log(`Server is running on ${port}`);
   } catch (error) {

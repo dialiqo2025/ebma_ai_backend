@@ -37,7 +37,7 @@ export const AuthController = {
   signUp: async (req: Request, res: Response, next: NextFunction) => {
     try {
       const payload = signUpValidator.parse(req.body);
-      const { code, data } = await AuthProvider.signUp(payload);
+      const { code, data } = await AuthProvider.signUp(payload, { ip: req.ip ?? null });
       res.status(code).json(data);
     } catch (error) {
       next(error);

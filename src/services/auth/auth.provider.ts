@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db } from "../../config/database/connection.database";
-import { Users } from "../../schema";
+import { SignupRequests, Users } from "../../schema";
 import { GenResObj } from "../../utils/responseFormat.util";
 import { HttpStatusCodes as Code } from "../../utils/httpType.util";
 import { sendUserPasswordUpdatedEmail } from "../user/user.helper";
@@ -16,9 +16,17 @@ import {
   hashPassword,
   issueOtpChallenge,
   normalizeEmail,
+  type OtpIssueResult,
   sanitizeUser,
+  type UserRecord,
   verifyOtpChallenge,
 } from "./auth.helper";
+import {
+  getSignupRequest,
+  issueSignupRequestOtp,
+  upsertSignupRequest,
+  verifySignupRequestOtp,
+} from "./signup-request.helper";
 import {
   otpEmailType,
   passwordResetOtpVerifyType,
@@ -29,14 +37,28 @@ import {
   signUpType,
   updateProfileType,
 } from "./auth.validate";
-import { assertWorkEmailForSignup } from "../../utils/work-email.util";
+import { validateSignupEmail } from "../../utils/work-email.util";
 
-export const signUp = async (payload: signUpType) => {
+/** Response for an OTP that wasn't sent: resend cooldown (429) or email delivery failure (503). */
+const otpNotSentResponse = (
+  otp: Exclude<OtpIssueResult, { sent: true }>,
+  cooldownMessage: string,
+  extra: Record<string, unknown> = {},
+) =>
+  otp.reason === "cooldown"
+    ? GenResObj(Code.TOO_MANY_REQUESTS, false, cooldownMessage, { retryAfter: otp.retryAfter, ...extra })
+    : GenResObj(
+        Code.SERVICE_UNAVAILABLE,
+        false,
+        "We couldn't send the verification code right now. Please try again in a minute.",
+        { code: "otp_delivery_failed", ...extra },
+      );
+
+export const signUp = async (payload: signUpType, meta: { ip?: string | null } = {}) => {
   const email = normalizeEmail(payload.email);
   const existingUser = await getUserByEmail(email);
 
   if (existingUser) {
-    // Existing accounts (including personal emails) may finish verification / sign in.
     if (existingUser.email_verified) {
       return GenResObj(Code.CONFLICT, false, "An account with this email already exists", {
         verificationRequired: false,
@@ -44,10 +66,10 @@ export const signUp = async (payload: signUpType) => {
       });
     }
 
+    // Unverified account created before pending signups existed: finish verifying it.
     const otp = await issueOtpChallenge(existingUser, "signup");
     if (!otp.sent) {
-      return GenResObj(Code.TOO_MANY_REQUESTS, false, "Please wait before requesting another code", {
-        retryAfter: otp.retryAfter,
+      return otpNotSentResponse(otp, "Please wait before requesting another code", {
         verificationRequired: true,
         email,
       });
@@ -61,42 +83,78 @@ export const signUp = async (payload: signUpType) => {
     });
   }
 
-  const workEmail = assertWorkEmailForSignup(email);
-  if (!workEmail.ok) {
-    return GenResObj(Code.BAD_REQUEST, false, workEmail.message, {
-      code: workEmail.code,
+  const emailCheck = await validateSignupEmail(email);
+  if (!emailCheck.ok) {
+    return GenResObj(Code.BAD_REQUEST, false, emailCheck.message, {
+      code: emailCheck.code,
       verificationRequired: false,
       email,
     });
   }
 
-  const [newUser] = await db
-    .insert(Users)
-    .values({
-      fullName: payload.fullName.trim(),
-      company_name: payload.company_name?.trim() || null,
+  // No account yet: only a pending request. The user row is created once the OTP is verified.
+  const request = await upsertSignupRequest({
+    email,
+    fullName: payload.fullName.trim(),
+    companyName: payload.company_name?.trim() || null,
+    ip: meta.ip ?? null,
+  });
+  const otp = await issueSignupRequestOtp(request);
+  if (!otp.sent) {
+    return otpNotSentResponse(otp, "Please wait before requesting another code", {
+      verificationRequired: true,
       email,
-      password: null,
-      auth_provider: "email",
-      role: "user",
-      email_verified: false,
-    })
-    .returning();
-
-  if (!newUser) throw new Error("User creation failed");
-  const otp = await issueOtpChallenge(newUser, "signup", false);
+    });
+  }
 
   return GenResObj(Code.CREATED, true, "Verification code sent to your email", {
-    user_uuid: newUser.user_uuid,
-    email: newUser.email,
+    email,
     verificationRequired: true,
-    expiresIn: otp.sent ? otp.expiresIn : undefined,
+    expiresIn: otp.expiresIn,
   });
 };
 
+const signedInResponse = async (user: UserRecord, message: string) => {
+  await ensureDefaultPaygSubscription(user.user_uuid);
+  const token = createAccessToken(user.user_uuid, user.role);
+  return GenResObj(Code.OK, true, message, { token, user: sanitizeUser(user) });
+};
+
 export const verifySignUpOtp = async (payload: signUpOtpVerifyType) => {
-  const user = await getUserByEmail(payload.email);
-  if (!user) return GenResObj(Code.NOT_FOUND, false, "User not found");
+  const email = normalizeEmail(payload.email);
+  const request = await getSignupRequest(email);
+
+  if (request) {
+    const result = await verifySignupRequestOtp(request, payload.code);
+    if (!result.ok) return GenResObj(result.code, false, result.message);
+
+    // The email is proven: create the account and drop the pending request together.
+    const createdUser = await db.transaction(async (tx) => {
+      const [created] = await tx
+        .insert(Users)
+        .values({
+          fullName: request.full_name,
+          company_name: request.company_name,
+          email,
+          password: null,
+          auth_provider: "email",
+          role: "user",
+          email_verified: true,
+          last_login: new Date(),
+        })
+        .onConflictDoNothing({ target: Users.email })
+        .returning();
+      await tx.delete(SignupRequests).where(eq(SignupRequests.request_uuid, request.request_uuid));
+      return created;
+    });
+
+    // Someone created this account another way (e.g. Google) in the meantime.
+    if (!createdUser) return GenResObj(Code.CONFLICT, false, "An account with this email already exists");
+    return signedInResponse(createdUser, "Email verified successfully");
+  }
+
+  const user = await getUserByEmail(email);
+  if (!user) return GenResObj(Code.NOT_FOUND, false, "No pending sign-up for this email. Sign up again.");
   if (user.email_verified) return GenResObj(Code.CONFLICT, false, "Email is already verified");
 
   const result = await verifyOtpChallenge(user, payload.code, "signup");
@@ -106,27 +164,29 @@ export const verifySignUpOtp = async (payload: signUpOtpVerifyType) => {
     email_verified: true,
     last_login: new Date(),
   });
-
   if (!verifiedUser) throw new Error("Email verification failed");
-  await ensureDefaultPaygSubscription(verifiedUser.user_uuid);
-  const token = createAccessToken(verifiedUser.user_uuid, verifiedUser.role);
-  return GenResObj(Code.OK, true, "Email verified successfully", {
-    token,
-    user: sanitizeUser(verifiedUser),
-  });
+  return signedInResponse(verifiedUser, "Email verified successfully");
 };
 
 export const resendSignUpOtp = async (payload: otpEmailType) => {
-  const user = await getUserByEmail(payload.email);
-  if (!user) return GenResObj(Code.NOT_FOUND, false, "User not found");
+  const email = normalizeEmail(payload.email);
+  const request = await getSignupRequest(email);
+
+  if (request) {
+    const otp = await issueSignupRequestOtp(request);
+    if (!otp.sent) return otpNotSentResponse(otp, "Please wait before requesting another code");
+    return GenResObj(Code.OK, true, "A new verification code was sent", {
+      email,
+      expiresIn: otp.expiresIn,
+    });
+  }
+
+  const user = await getUserByEmail(email);
+  if (!user) return GenResObj(Code.NOT_FOUND, false, "No pending sign-up for this email. Sign up again.");
   if (user.email_verified) return GenResObj(Code.CONFLICT, false, "Email is already verified");
 
   const otp = await issueOtpChallenge(user, "signup");
-  if (!otp.sent) {
-    return GenResObj(Code.TOO_MANY_REQUESTS, false, "Please wait before requesting another code", {
-      retryAfter: otp.retryAfter,
-    });
-  }
+  if (!otp.sent) return otpNotSentResponse(otp, "Please wait before requesting another code");
 
   return GenResObj(Code.OK, true, "A new verification code was sent", {
     email: user.email,
@@ -139,6 +199,22 @@ export const signIn = async (payload: signInType) => {
   const user = await getUserByEmail(email);
 
   if (!user) {
+    // Signed up but never verified: send them back to email verification.
+    const request = await getSignupRequest(email);
+    if (request) {
+      const otp = await issueSignupRequestOtp(request);
+      if (!otp.sent) {
+        return otpNotSentResponse(otp, "Please wait before requesting another code", {
+          verificationRequired: true,
+          email,
+        });
+      }
+      return GenResObj(Code.FORBIDDEN, false, "Verify your email before signing in", {
+        verificationRequired: true,
+        email,
+        expiresIn: otp.expiresIn,
+      });
+    }
     return GenResObj(Code.NOT_FOUND, false, "No account found for this email. Create an account first.");
   }
   if (!user.user_enabled) {
@@ -147,8 +223,7 @@ export const signIn = async (payload: signInType) => {
   if (!user.email_verified) {
     const otp = await issueOtpChallenge(user, "signup");
     if (!otp.sent) {
-      return GenResObj(Code.TOO_MANY_REQUESTS, false, "Please wait before requesting another code", {
-        retryAfter: otp.retryAfter,
+      return otpNotSentResponse(otp, "Please wait before requesting another code", {
         verificationRequired: true,
         email: user.email,
       });
@@ -161,11 +236,7 @@ export const signIn = async (payload: signInType) => {
   }
 
   const otp = await issueOtpChallenge(user, "login");
-  if (!otp.sent) {
-    return GenResObj(Code.TOO_MANY_REQUESTS, false, "A sign-in code was already sent", {
-      retryAfter: otp.retryAfter,
-    });
-  }
+  if (!otp.sent) return otpNotSentResponse(otp, "A sign-in code was already sent");
 
   return GenResObj(Code.OK, true, "Sign-in code sent", {
     otpRequired: true,
@@ -186,13 +257,7 @@ export const verifySignInOtp = async (payload: signInOtpVerifyType) => {
   });
 
   if (!signedInUser) throw new Error("Sign-in verification failed");
-  if (!signedInUser) throw new Error("Sign-in verification failed");
-  await ensureDefaultPaygSubscription(signedInUser.user_uuid);
-  const token = createAccessToken(signedInUser.user_uuid, signedInUser.role);
-  return GenResObj(Code.OK, true, "Sign-in verified successfully", {
-    token,
-    user: sanitizeUser(signedInUser),
-  });
+  return signedInResponse(signedInUser, "Sign-in verified successfully");
 };
 
 export const updateProfile = async (req: any, payload: updateProfileType) => {
@@ -239,11 +304,7 @@ export const requestPasswordResetOtp = async (payload: otpEmailType) => {
   }
 
   const otp = await issueOtpChallenge(user, "password_reset");
-  if (!otp.sent) {
-    return GenResObj(Code.TOO_MANY_REQUESTS, false, "Please wait before requesting another code", {
-      retryAfter: otp.retryAfter,
-    });
-  }
+  if (!otp.sent) return otpNotSentResponse(otp, "Please wait before requesting another code");
 
   return GenResObj(Code.OK, true, "If that account exists, a reset code has been sent", {
     expiresIn: otp.expiresIn,

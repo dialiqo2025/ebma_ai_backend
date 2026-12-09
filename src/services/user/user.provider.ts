@@ -6,10 +6,20 @@ import { HttpStatusCodes as Code } from "../../utils/httpType.util";
 import { createUserType, updateUserType } from "./user.validate";
 import { hashPassword, sanitizeUser } from "../auth/auth.helper";
 import { sendUserCreatedEmail, sendUserPasswordUpdatedEmail } from "./user.helper";
+import { validateSignupEmail } from "../../utils/work-email.util";
 
 export const createUser = async (payload: createUserType) => {
   try {
-    const { fullName, email, role, password, isActive } = payload;
+    const { fullName, role, password, isActive } = payload;
+
+    // Same rules as self-signup; an admin may knowingly allow a personal mailbox.
+    const emailCheck = await validateSignupEmail(payload.email, {
+      allowPersonalEmail: payload.allowPersonalEmail === true,
+    });
+    if (!emailCheck.ok) {
+      return GenResObj(Code.BAD_REQUEST, false, emailCheck.message, { code: emailCheck.code });
+    }
+    const email = emailCheck.email;
 
     const existingUser = await db
       .select()
@@ -31,7 +41,8 @@ export const createUser = async (payload: createUserType) => {
         role,
       password: hashedPassword,
       user_enabled: isActive,
-      email_verified: true,
+      // Proven on first sign-in: sign-in sends a verification code to unverified accounts.
+      email_verified: false,
     })
     .returning();
 
@@ -144,7 +155,25 @@ export const updateUser = async (user_uuid: string, payload: updateUserType) => 
     const updateData: any = {};
 
     if (payload.fullName !== undefined) updateData.fullName = payload.fullName;
-    if (payload.email !== undefined) updateData.email = payload.email;
+    if (payload.email !== undefined) {
+      const emailCheck = await validateSignupEmail(payload.email, {
+        allowPersonalEmail: payload.allowPersonalEmail === true,
+      });
+      if (!emailCheck.ok) {
+        return GenResObj(Code.BAD_REQUEST, false, emailCheck.message, { code: emailCheck.code });
+      }
+      if (emailCheck.email !== existingUser[0]?.email) {
+        const [taken] = await db
+          .select({ id: Users.user_uuid })
+          .from(Users)
+          .where(and(eq(Users.email, emailCheck.email), ne(Users.user_uuid, user_uuid)))
+          .limit(1);
+        if (taken) return GenResObj(Code.CONFLICT, false, "Email already exists");
+        updateData.email = emailCheck.email;
+        // A new address must be proven again on the next sign-in.
+        updateData.email_verified = false;
+      }
+    }
     if (payload.isActive !== undefined) updateData.user_enabled = payload.isActive;
     let plainPassword: string | undefined;
     if (payload.password !== undefined) {

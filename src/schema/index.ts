@@ -14,3 +14,4 @@ export * from "./daily-usage-report.schema";
 export * from "./observability.schema";
 export * from "./gpu-health-monitor.schema";
 export * from "./voice-bot.schema";
+export * from "./signup-request.schema";

@@ -14,22 +14,113 @@ type OtpCompletionUpdates = {
   last_login?: Date;
 };
 
-type OtpIssueResult =
+export type OtpIssueResult =
   | { sent: true; expiresIn: number }
-  | { sent: false; retryAfter: number };
+  | { sent: false; reason: "cooldown"; retryAfter: number }
+  | { sent: false; reason: "delivery_failed" };
 
-type OtpVerificationResult =
+export type OtpVerificationResult =
   | { ok: true }
   | { ok: false; code: Code; message: string };
+
+/** The OTP columns shared by `users` and `signup_requests`. */
+export type OtpState = {
+  otp_code_hash: string | null;
+  otp_expires_at: Date | null;
+  otp_attempts: number;
+  otp_sent_at: Date | null;
+};
+
+/** Result of comparing a code with stored OTP state; `clear` = the challenge is used up. */
+export type OtpCheck =
+  | { ok: true }
+  | { ok: false; code: Code; message: string; clear: boolean; attempts?: number };
 
 const readIntegerEnv = (name: string, fallback: number, minimum: number) => {
   const parsed = Number.parseInt(process.env[name] ?? "", 10);
   return Number.isFinite(parsed) ? Math.max(minimum, parsed) : fallback;
 };
 
-const OTP_TTL_MINUTES = readIntegerEnv("OTP_TTL_MINUTES", 10, 1);
+export const OTP_TTL_MINUTES = readIntegerEnv("OTP_TTL_MINUTES", 10, 1);
 const OTP_RESEND_SECONDS = readIntegerEnv("OTP_RESEND_SECONDS", 60, 0);
 const OTP_MAX_ATTEMPTS = readIntegerEnv("OTP_MAX_ATTEMPTS", 5, 1);
+
+/**
+ * A random 6-digit code. `OTP_FIXED_CODE` (6 digits) is honoured only outside production,
+ * so local development can still sign in without an inbox.
+ */
+export const generateOtpCode = () => {
+  const fixed = process.env.OTP_FIXED_CODE?.trim();
+  if (fixed && /^\d{6}$/.test(fixed) && process.env.NODE_ENV !== "production") return fixed;
+  return randomInt(0, 1_000_000).toString().padStart(6, "0");
+};
+
+export const hashOtpCode = (code: string) => bcrypt.hash(code, 8);
+
+export const otpExpiryFromNow = () => new Date(Date.now() + OTP_TTL_MINUTES * 60_000);
+
+/** Seconds until another code may be sent (0 = now). */
+export const otpCooldownRemaining = (sentAt: Date | null) => {
+  if (!sentAt) return 0;
+  const elapsedSeconds = Math.floor((Date.now() - sentAt.getTime()) / 1000);
+  return Math.max(0, OTP_RESEND_SECONDS - elapsedSeconds);
+};
+
+/**
+ * Emails the code. Returns false (and logs) when delivery fails, so callers can tell the
+ * person instead of pretending a code was sent. With OTP_FIXED_CODE in development the
+ * email is skipped when no email provider is configured.
+ */
+export const deliverOtpEmail = async (params: {
+  to: string;
+  name: string;
+  code: string;
+  purpose: OtpPurpose;
+}) => {
+  try {
+    await sendEmail({
+      to: params.to,
+      subject: `${params.code} is your ebma AI verification code`,
+      html: renderEbmaOtpEmail({
+        name: params.name,
+        code: params.code,
+        purpose: params.purpose,
+        expiresInMinutes: OTP_TTL_MINUTES,
+      }),
+    });
+    return true;
+  } catch (error) {
+    const fixed = process.env.OTP_FIXED_CODE?.trim();
+    if (fixed && process.env.NODE_ENV !== "production" && params.code === fixed) {
+      console.warn(`OTP email not sent (dev, OTP_FIXED_CODE in use): ${(error as Error).message}`);
+      return true;
+    }
+    console.error(`Could not send ${params.purpose} OTP email:`, error);
+    return false;
+  }
+};
+
+/** Compares a submitted code with stored OTP state; doesn't touch the database. */
+export const checkOtpCode = async (state: OtpState, code: string): Promise<OtpCheck> => {
+  if (!state.otp_code_hash || !state.otp_expires_at) {
+    return { ok: false, code: Code.BAD_REQUEST, message: "No matching OTP request was found", clear: false };
+  }
+  if (Date.now() > state.otp_expires_at.getTime()) {
+    return { ok: false, code: Code.BAD_REQUEST, message: "OTP code has expired", clear: true };
+  }
+  const locked = {
+    ok: false as const,
+    code: Code.TOO_MANY_REQUESTS,
+    message: "Too many incorrect attempts. Request a new code",
+    clear: true,
+  };
+  if (state.otp_attempts >= OTP_MAX_ATTEMPTS) return locked;
+  if (await bcrypt.compare(code, state.otp_code_hash)) return { ok: true };
+
+  const attempts = state.otp_attempts + 1;
+  if (attempts >= OTP_MAX_ATTEMPTS) return locked;
+  return { ok: false, code: Code.BAD_REQUEST, message: "Invalid OTP code", clear: false, attempts };
+};
 
 const getJwtSecret = () => {
   const secret = process.env.JWT_SECRET_KEY;
@@ -161,43 +252,26 @@ export const issueOtpChallenge = async (
   purpose: OtpPurpose,
   enforceCooldown = true,
 ): Promise<OtpIssueResult> => {
-  if (enforceCooldown && user.otp_sent_at) {
-    const elapsedSeconds = Math.floor((Date.now() - user.otp_sent_at.getTime()) / 1000);
-    if (elapsedSeconds < OTP_RESEND_SECONDS) {
-      return { sent: false, retryAfter: OTP_RESEND_SECONDS - elapsedSeconds };
-    }
-  }
+  const retryAfter = enforceCooldown ? otpCooldownRemaining(user.otp_sent_at) : 0;
+  if (retryAfter > 0) return { sent: false, reason: "cooldown", retryAfter };
 
-  // const code = randomInt(100_000, 1_000_000).toString();
-  const code = "123456";
-  const otpHash = await bcrypt.hash(code, 8);
-  const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60_000);
+  const code = generateOtpCode();
+  // Send first: if delivery fails, nothing is stored and the person can retry immediately.
+  if (!(await deliverOtpEmail({ to: user.email, name: user.fullName, code, purpose }))) {
+    return { sent: false, reason: "delivery_failed" };
+  }
 
   await db
     .update(Users)
     .set({
-      otp_code_hash: otpHash,
-      otp_expires_at: expiresAt,
+      otp_code_hash: await hashOtpCode(code),
+      otp_expires_at: otpExpiryFromNow(),
       otp_purpose: purpose,
       otp_attempts: 0,
       otp_sent_at: new Date(),
       updated_at: new Date(),
     })
     .where(eq(Users.user_uuid, user.user_uuid));
-
-  // Temp Change : Hide to prevent sending emails during development. Uncomment the following lines to enable email sending in production.
-  // const html = renderEbmaOtpEmail({
-  //   name: user.fullName,
-  //   code,
-  //   purpose,
-  //   expiresInMinutes: OTP_TTL_MINUTES,
-  // });
-
-  // await sendEmail({
-  //   to: user.email,
-  //   subject: `${code} is your ebma AI verification code`,
-  //   html,
-  // });
 
   return { sent: true, expiresIn: OTP_TTL_MINUTES * 60 };
 };
@@ -207,44 +281,20 @@ export const verifyOtpChallenge = async (
   code: string,
   expectedPurpose: OtpPurpose,
 ): Promise<OtpVerificationResult> => {
-  if (!user.otp_code_hash || !user.otp_expires_at || user.otp_purpose !== expectedPurpose) {
-    return {
-      ok: false,
-      code: Code.BAD_REQUEST,
-      message: "No matching OTP request was found",
-    };
+  if (user.otp_purpose !== expectedPurpose) {
+    return { ok: false, code: Code.BAD_REQUEST, message: "No matching OTP request was found" };
   }
 
-  if (Date.now() > user.otp_expires_at.getTime()) {
+  const result = await checkOtpCode(user, code);
+  if (result.ok) return result;
+
+  if (result.clear) {
     await clearOtpChallenge(user.user_uuid);
-    return { ok: false, code: Code.BAD_REQUEST, message: "OTP code has expired" };
+  } else if (result.attempts !== undefined) {
+    await db
+      .update(Users)
+      .set({ otp_attempts: result.attempts, updated_at: new Date() })
+      .where(eq(Users.user_uuid, user.user_uuid));
   }
-
-  if (user.otp_attempts >= OTP_MAX_ATTEMPTS) {
-    await clearOtpChallenge(user.user_uuid);
-    return {
-      ok: false,
-      code: Code.TOO_MANY_REQUESTS,
-      message: "Too many incorrect attempts. Request a new code",
-    };
-  }
-
-  if (await bcrypt.compare(code, user.otp_code_hash)) return { ok: true };
-
-  const attempts = user.otp_attempts + 1;
-  if (attempts >= OTP_MAX_ATTEMPTS) {
-    await clearOtpChallenge(user.user_uuid);
-    return {
-      ok: false,
-      code: Code.TOO_MANY_REQUESTS,
-      message: "Too many incorrect attempts. Request a new code",
-    };
-  }
-
-  await db
-    .update(Users)
-    .set({ otp_attempts: attempts, updated_at: new Date() })
-    .where(eq(Users.user_uuid, user.user_uuid));
-
-  return { ok: false, code: Code.BAD_REQUEST, message: "Invalid OTP code" };
+  return { ok: false, code: result.code, message: result.message };
 };
